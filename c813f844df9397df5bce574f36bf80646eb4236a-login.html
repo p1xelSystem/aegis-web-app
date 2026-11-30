@@ -70,7 +70,7 @@ input {
 input:focus { border-color: var(--accent); }
 input::placeholder { color: #a8bdc9; }
 label { display: block; text-align: left; font-size: 14px; margin: 12px 0 5px; }
-button {
+button#go {
   width: 100%;
   margin-top: 14px;
   font-family: var(--font-display);
@@ -85,8 +85,19 @@ button {
   cursor: pointer;
   transition: transform .1s, opacity .15s;
 }
-button:active { transform: scale(.98); }
-button:disabled { opacity: .55; cursor: default; }
+button#go:active { transform: scale(.98); }
+button#go:disabled { opacity: .55; cursor: default; }
+button.link {
+  margin-top: 16px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+button.link:hover { color: var(--text); }
+.hidden { display: none; }
 .err {
   min-height: 20px;
   margin-top: 14px;
@@ -108,49 +119,125 @@ button:disabled { opacity: .55; cursor: default; }
     <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l7.5 3v5.8c0 4.6-3.2 7.9-7.5 10.2C7.7 19.2 4.5 15.9 4.5 11.3V5.5l7.5-3z"/><path d="M9 11.8l2.2 2.2 4-4.5"/></svg>
   </span>
   <h1>AEGIS</h1>
-  <p class="tag">Restricted channel.<br>Identify yourself — <em>Aegis will judge.</em></p>
-  <form id="form" method="post">
-    <label for="username">Username</label>
-    <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+  <p class="tag" id="tag">Restricted channel.<br>Identify yourself — <em>Aegis will judge.</em></p>
+  <form id="form">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+    <div id="confirmWrap" class="hidden">
+      <label for="confirm">Confirm password</label>
+      <input id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="1024">
+    </div>
     <button id="go" type="submit">SIGN IN</button>
   </form>
+  <button type="button" class="link" id="toggle">Need an account? Create one</button>
   <p class="err" id="err" role="alert"></p>
 </main>
-<script>
-(function () {
-  var form = document.getElementById('form');
-  var username = document.getElementById('username');
-  var password = document.getElementById('password');
-  var go = document.getElementById('go');
-  var err = document.getElementById('err');
-  var card = document.getElementById('card');
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    go.disabled = true;
-    err.textContent = '';
-    fetch('/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username.value, password: password.value })
-    }).then(function (r) {
-      if (r.ok) { location.replace('/'); return null; }
-      return r.json().catch(function () { return {}; }).then(function (d) {
-        throw new Error(d && d.error ? d.error : 'Denied.');
-      });
-    }).catch(function (e2) {
-      go.disabled = false;
-      err.textContent = e2 && e2.message ? e2.message : 'Denied.';
-      card.classList.remove('shake');
-      void card.offsetWidth;
-      card.classList.add('shake');
-      password.focus();
-      password.select();
-    });
-  });
-  username.focus();
-})();
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDDkCP_YEBG-AoX72FwgIOCzVBRBazTD2E",
+  authDomain: "aegis-database1.firebaseapp.com",
+  projectId: "aegis-database1",
+  storageBucket: "aegis-database1.firebasestorage.app",
+  messagingSenderId: "8789025084",
+  appId: "1:8789025084:web:8cc843a796036b38083e39"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+const form = document.getElementById('form');
+const email = document.getElementById('email');
+const password = document.getElementById('password');
+const confirmInput = document.getElementById('confirm');
+const confirmWrap = document.getElementById('confirmWrap');
+const go = document.getElementById('go');
+const toggle = document.getElementById('toggle');
+const tag = document.getElementById('tag');
+const err = document.getElementById('err');
+const card = document.getElementById('card');
+
+let mode = 'signin';
+
+const MESSAGES = {
+  'auth/invalid-credential': 'Denied.',
+  'auth/invalid-email': 'Invalid email.',
+  'auth/user-disabled': 'Account disabled.',
+  'auth/user-not-found': 'Denied.',
+  'auth/wrong-password': 'Denied.',
+  'auth/email-already-in-use': 'That email is already registered.',
+  'auth/weak-password': 'Password must be at least 6 characters.',
+  'auth/operation-not-allowed': 'Email sign-up is not enabled.',
+  'auth/too-many-requests': 'Too many attempts. Try later.',
+  'auth/network-request-failed': 'Network error.'
+};
+
+function setMode(next) {
+  mode = next;
+  const signup = mode === 'signup';
+  confirmWrap.classList.toggle('hidden', !signup);
+  confirmInput.required = signup;
+  confirmInput.value = '';
+  password.autocomplete = signup ? 'new-password' : 'current-password';
+  go.textContent = signup ? 'CREATE ACCOUNT' : 'SIGN IN';
+  toggle.textContent = signup ? 'Have an account? Sign in' : 'Need an account? Create one';
+  tag.innerHTML = signup
+    ? 'Request clearance.<br>Register — <em>Aegis will remember.</em>'
+    : 'Restricted channel.<br>Identify yourself — <em>Aegis will judge.</em>';
+  err.textContent = '';
+}
+
+function fail(msg) {
+  go.disabled = false;
+  err.textContent = msg;
+  card.classList.remove('shake');
+  void card.offsetWidth;
+  card.classList.add('shake');
+  password.focus();
+  password.select();
+}
+
+toggle.addEventListener('click', () => setMode(mode === 'signin' ? 'signup' : 'signin'));
+
+onAuthStateChanged(auth, (user) => {
+  if (user) location.replace('/');
+});
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  err.textContent = '';
+
+  if (mode === 'signup' && password.value !== confirmInput.value) {
+    return fail('Passwords do not match.');
+  }
+
+  go.disabled = true;
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+    if (mode === 'signup') {
+      await createUserWithEmailAndPassword(auth, email.value.trim(), password.value);
+    } else {
+      await signInWithEmailAndPassword(auth, email.value.trim(), password.value);
+    }
+    location.replace('/');
+  } catch (e2) {
+    fail(MESSAGES[e2.code] || 'Denied.');
+  }
+});
+
+email.focus();
 </script>
 </body>
 </html>
